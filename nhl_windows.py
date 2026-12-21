@@ -234,16 +234,14 @@ class NHLTacticsApp:
             self.tree.heading(col, text=txt)
             self.tree.column(col, width=w)
         self.tree.pack(fill=tk.BOTH, expand=True)
-        tk.Button(
-            cb,
-            text="⚖ Сравнить 2 отчёта NHL (Команда А vs Команда Б)",
-            bg="#faa61a",
-            fg="#18191c",
-            font=("Arial", 9, "bold"),
-            padx=12,
-            pady=5,
-            command=self.compare_two_reports,
-        ).pack(side=tk.LEFT, padx=4)
+               memo = (
+            "СПРАВКА NHL (порог вывода: >= 70%):\n"
+            "• ДоляБр (SOG%) — контроль территории по броскам в створ (аналог владения шайбой); Броски (SOG) — броски в створ ворот (без пустых ворот).\n"
+            "• Хит (Hits) и Блок (Blocks) — силовое давление (форчек) и плотность блокировки бросков в обороне.\n"
+            "• [B2B] (Back-to-Back, отдых 0д) — спаренный матч на следующий день (учтена поправка на усталость); М1..М5/М7 — матчи серии от свежего к раннему."
+        )
+        tk.Label(t3, text=memo, justify=tk.LEFT, bg="#1e2124", fg="#dcddde", font=("Arial", 8)).pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 2))
+
 
     def _mode(self):
         n = self.win_n.get()
