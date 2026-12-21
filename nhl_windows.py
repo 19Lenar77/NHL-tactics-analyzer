@@ -151,7 +151,9 @@ class NHLTeamBlockWidget(tk.LabelFrame):
     def _fail(self, err):
         self.btn_load.config(state=tk.NORMAL)
         messagebox.showerror("Ошибка", err)
- class NHLTacticsApp:
+
+
+class NHLTacticsApp:
 
     def __init__(self, root):
         self.root = root
@@ -239,7 +241,7 @@ class NHLTeamBlockWidget(tk.LabelFrame):
                 json.dump({"matches": ms}, f, ensure_ascii=False, indent=2)
             self.status_var.set(f"Сохранено: {p}")
 
-     def import_zip(self):
+    def import_zip(self):
         zp = filedialog.askopenfilename(filetypes=[("ZIP", "*.zip")])
         if not zp:
             return
@@ -304,26 +306,27 @@ class NHLTeamBlockWidget(tk.LabelFrame):
             self.export_rows.append({"Команда": f"ИТОГ: {c['team']}", "Дата": c["date"], "Детали": hs, "Отдых": f"{len(ent['h'])}/{n}", "Совпадение": best[1], "Карта": best[2], "Темп": best[3]})
         self.btn_exp.config(state=tk.NORMAL)
 
-        def export_xls(self):
-            if not self.export_rows:
-                return
-            p = filedialog.asksaveasfilename(defaultextension=".xlsx", initialfile="NHL_Report.xlsx", filetypes=[("Excel", "*.xlsx")])
-            if p:
-                df = pd.DataFrame(self.export_rows)
-                df.to_excel(p, index=False)
-                df.to_csv(os.path.splitext(p)[0] + ".csv", index=False, sep=";", encoding="cp1251", errors="replace")
-                messagebox.showinfo("Готово", f"Сохранено:\n{p}")
-    
-        def reset(self):
-            self.main_blk.clear_all()
-            for b in self.cands:
-                b.clear_all()
-            for it in self.tree.get_children():
-                self.tree.delete(it)
-            self.export_rows = []
-            self.btn_exp.config(state=tk.DISABLED)
-    
-    if __name__ == "__main__":
-        root = tk.Tk()
-        app = NHLTacticsApp(root)
-        root.mainloop()
+    def export_xls(self):
+        if not self.export_rows:
+            return
+        p = filedialog.asksaveasfilename(defaultextension=".xlsx", initialfile="NHL_Report.xlsx", filetypes=[("Excel", "*.xlsx")])
+        if p:
+            df = pd.DataFrame(self.export_rows)
+            df.to_excel(p, index=False)
+            df.to_csv(os.path.splitext(p)[0] + ".csv", index=False, sep=";", encoding="cp1251", errors="replace")
+            messagebox.showinfo("Готово", f"Сохранено:\n{p}")
+
+    def reset(self):
+        self.main_blk.clear_all()
+        for b in self.cands:
+            b.clear_all()
+        for it in self.tree.get_children():
+            self.tree.delete(it)
+        self.export_rows = []
+        self.btn_exp.config(state=tk.DISABLED)
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = NHLTacticsApp(root)
+    root.mainloop()
