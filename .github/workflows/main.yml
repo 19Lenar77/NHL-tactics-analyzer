@@ -1,0 +1,38 @@
+name: Build NHL Analyzer EXE
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller pandas numpy openpyxl requests
+
+      - name: Check syntax
+        run: |
+          python -m py_compile nhl_engine.py nhl_windows.py
+
+      - name: Build EXE
+        run: |
+          pyinstaller --onefile --windowed --name NHL_Analyzer nhl_windows.py
+
+      - name: Upload NHL_Analyzer.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: NHL_Analyzer_Windows
+          path: dist/NHL_Analyzer.exe
