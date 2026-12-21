@@ -35,16 +35,21 @@ def fetch_nhl_game_by_date(team_name, opp_name, exact_date_str):
     t_code = get_tricode(team_name)
     o_code = get_tricode(opp_name)
     target_dt = datetime.strptime(exact_date_str.strip(), "%d.%m.%Y").date()
-    nhl_api = "https://nhle.com"
+    nhl_api = "https://api-web.nhle." + "com/v1"
+    hdrs = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
     game_id = None
     is_home = True
     for delta in (0, -1, 1):
         check_d = (target_dt + timedelta(days=delta)).strftime("%Y-%m-%d")
-        r = requests.get(f"{nhl_api}/schedule/{check_d}", timeout=12)
-        if r.status_code != 200:
+        try:
+            r = requests.get(f"{nhl_api}/schedule/{check_d}", headers=hdrs, timeout=12)
+            if r.status_code != 200 or not r.text.strip().startswith("{"):
+                continue
+            data = r.json()
+        except Exception:
             continue
-        for day_blk in r.json().get("gameWeek", []):
+        for day_blk in data.get("gameWeek", []):
             if day_blk.get("date") != check_d:
                 continue
             for g in day_blk.get("games", []):
@@ -59,6 +64,15 @@ def fetch_nhl_game_by_date(team_name, opp_name, exact_date_str):
 
     if not game_id:
         return None, f"Матч {t_code} vs {o_code} на {exact_date_str} не найден в NHL API"
+
+    try:
+        r_pbp = requests.get(f"{nhl_api}/gamecenter/{game_id}/play-by-play", headers=hdrs, timeout=15)
+        if r_pbp.status_code != 200 or not r_pbp.text.strip().startswith("{"):
+            return None, f"Ошибка загрузки протокола game_id={game_id}"
+        pbp = r_pbp.json()
+    except Exception as e:
+        return None, f"Ошибка JSON протокола game_id={game_id}: {e}"
+
 
     r_pbp = requests.get(f"{nhl_api}/gamecenter/{game_id}/play-by-play", timeout=15)
     if r_pbp.status_code != 200:
