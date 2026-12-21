@@ -217,6 +217,16 @@ class NHLTacticsApp:
         tk.Button(cb, text="▶ ЗАПУСТИТЬ СРАВНЕНИЕ NHL", bg="#5865f2", fg="white", font=("Arial", 10, "bold"), padx=14, pady=5, command=self.run_cmp).pack(side=tk.LEFT)
         self.btn_exp = tk.Button(cb, text="💾 Сохранить Excel и CSV", bg="#3ba55c", fg="white", font=("Arial", 9, "bold"), padx=12, pady=5, state=tk.DISABLED, command=self.export_xls)
         self.btn_exp.pack(side=tk.LEFT, padx=10)
+                tk.Button(
+            cb,
+            text="⚖ Сравнить 2 отчёта NHL (Команда А vs Команда Б)",
+            bg="#faa61a",
+            fg="#18191c",
+            font=("Arial", 9, "bold"),
+            padx=12,
+            pady=5,
+            command=self.compare_two_reports,
+        ).pack(side=tk.LEFT, padx=4)
 
         cols = ("m", "d", "c", "cd", "hm", "st", "sb")
         self.tree = ttk.Treeview(t3, columns=cols, show="headings", height=18)
@@ -224,6 +234,16 @@ class NHLTacticsApp:
             self.tree.heading(col, text=txt)
             self.tree.column(col, width=w)
         self.tree.pack(fill=tk.BOTH, expand=True)
+        tk.Button(
+            cb,
+            text="⚖ Сравнить 2 отчёта NHL (Команда А vs Команда Б)",
+            bg="#faa61a",
+            fg="#18191c",
+            font=("Arial", 9, "bold"),
+            padx=12,
+            pady=5,
+            command=self.compare_two_reports,
+        ).pack(side=tk.LEFT, padx=4)
 
     def _mode(self):
         n = self.win_n.get()
