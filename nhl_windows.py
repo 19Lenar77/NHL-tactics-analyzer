@@ -306,15 +306,33 @@ class NHLTacticsApp:
             self.export_rows.append({"Команда": f"ИТОГ: {c['team']}", "Дата": c["date"], "Детали": hs, "Отдых": f"{len(ent['h'])}/{n}", "Совпадение": best[1], "Карта": best[2], "Темп": best[3]})
         self.btn_exp.config(state=tk.NORMAL)
 
-    def export_xls(self):
+      def export_xls(self):
         if not self.export_rows:
             return
-        p = filedialog.asksaveasfilename(defaultextension=".xlsx", initialfile="NHL_Report.xlsx", filetypes=[("Excel", "*.xlsx")])
+        fm = self.main_blk.matches_data[0]
+        safe_team = re.sub(r'[<>:"/\\|?*]+', "_", fm["team"]).strip(" .")
+        safe_date = re.sub(r'[<>:"/\\|?*]+', "_", fm["date"]).strip(" .")
+        default_name = f"NHL_{safe_team}_{safe_date}.xlsx"
+
+        p = filedialog.asksaveasfilename(
+            defaultextension=".xlsx",
+            initialfile=default_name,
+            filetypes=[("Excel", "*.xlsx")],
+        )
         if p:
             df = pd.DataFrame(self.export_rows)
             df.to_excel(p, index=False)
-            df.to_csv(os.path.splitext(p)[0] + ".csv", index=False, sep=";", encoding="cp1251", errors="replace")
-            messagebox.showinfo("Готово", f"Сохранено:\n{p}")
+            df.to_csv(
+                os.path.splitext(p)[0] + ".csv",
+                index=False,
+                sep=";",
+                encoding="cp1251",
+                errors="replace",
+            )
+            messagebox.showinfo(
+                "Готово",
+                f"Сохранены файлы:\n{p}\n{os.path.splitext(p)[0] + '.csv'}",
+            )
 
     def reset(self):
         self.main_blk.clear_all()
