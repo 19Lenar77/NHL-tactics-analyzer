@@ -360,6 +360,212 @@ class NHLTacticsApp:
         self.export_rows = []
         self.btn_exp.config(state=tk.DISABLED)
 
+    def _parse_nhl_csv(self, path):
+        df = None
+        for enc in ("cp1251", "utf-8-sig", "utf-8"):
+            try:
+                df = pd.read_csv(path, sep=";", encoding=enc, dtype=str, keep_default_na=False)
+                break
+            except Exception:
+                continue
+        if df is None or df.empty:
+            raise ValueError(f"Не удалось прочитать файл {os.path.basename(path)}")
+
+        rep = {
+            "team": "",
+            "matches": [],
+            "analogs": [],
+            "share": 50.0,
+            "sog": 30.0,
+            "hits": 20.0,
+            "blocks": 14.0,
+            "stab": "",
+        }
+        in_summary = False
+        cur_match = None
+
+        for _, r in df.iterrows():
+            v = [str(x).strip() for x in r.tolist()]
+            if len(v) < 7 or not any(v):
+                continue
+            c0, c1, c2, c3, c4, c5, c6 = v[0], v[1], v[2], v[3], v[4], v[5], v[6]
+
+            if "ИТОГОВЫЙ РЕЙТИНГ NHL" in c0:
+                in_summary = True
+                if c6:
+                    rep["stab"] = c6
+                continue
+
+            if in_summary and c0.startswith("ИТОГ:"):
+                an_name = c0.replace("ИТОГ:", "").strip()
+                rep["analogs"].append({
+                    "team": an_name,
+                    "date": c1,
+                    "hits_str": c2,
+                    "count_str": c3,
+                    "total_pct": float(c4.replace(",", ".")) if c4 else 0.0,
+                    "hm_pct": float(c5.replace(",", ".")) if c5 else 0.0,
+                    "stat_pct": float(c6.replace(",", ".")) if c6 else 0.0,
+                })
+                continue
+
+            if not in_summary and "ДоляБр:" in c2:
+                if not rep["team"]:
+                    rep["team"] = c0
+                sh_m = re.search(r"ДоляБр:(\d+)", c2)
+                sg_m = re.search(r"Броски:(\d+)", c2)
+                ht_m = re.search(r"Хит:(\d+)", c2)
+                bl_m = re.search(r"Блок:(\d+)", c2)
+                cur_match = {
+                    "idx": len(rep["matches"]) + 1,
+                    "team": c0,
+                    "date": c1,
+                    "stats": c2,
+                    "rest": c3,
+                    "share": float(sh_m.group(1)) if sh_m else 50.0,
+                    "sog": float(sg_m.group(1)) if sg_m else 30.0,
+                    "hits": float(ht_m.group(1)) if ht_m else 20.0,
+                    "blocks": float(bl_m.group(1)) if bl_m else 14.0,
+                    "top_analogs": [],
+                }
+                rep["matches"].append(cur_match)
+                continue
+
+            if not in_summary and cur_match is not None and c2.startswith("к М"):
+                cur_match["top_analogs"].append(f"{c0} ({c4}%)")
+
+        if rep["matches"]:
+            n = len(rep["matches"])
+            rep["share"] = round(sum(m["share"] for m in rep["matches"]) / n, 1)
+            rep["sog"] = round(sum(m["sog"] for m in rep["matches"]) / n, 1)
+            rep["hits"] = round(sum(m["hits"] for m in rep["matches"]) / n, 1)
+            rep["blocks"] = round(sum(m["blocks"] for m in rep["matches"]) / n, 1)
+
+        if not rep["team"]:
+            raise ValueError("В CSV не найдена основная команда NHL.")
+        return rep
+
+    def _describe_nhl_match(self, m):
+        if m["share"] >= 54.0 and m["sog"] >= 32:
+            style = "агрессивный атакующий контроль и давление по броскам"
+        elif m["share"] <= 44.0:
+            style = "игра вторым номером от обороны и контратак"
+        else:
+            style = "сбалансированный темп на встречных курсах"
+
+        phys = "высокая силовая жёсткость и плотность блоков" if (m["hits"] + m["blocks"]) >= 36 else "умеренная контактная борьба"
+        b2b = " [ВНИМАНИЕ: спаренный матч B2B без отдыха!]" if "B2B" in m["rest"] else ""
+        return f"{m['stats']} ({m['rest'] or 'плановый отдых'}) — {style}, {phys}.{b2b}"
+
+    def _describe_nhl_analog(self, an):
+        diff = an["stat_pct"] - an["hm_pct"]
+        if diff > 5.0:
+            nature = "схожесть за счёт темпа, бросковой активности и силовой борьбы"
+        elif diff < -5.0:
+            nature = "схожесть за счёт зон бросков на льду"
+        else:
+            nature = "равное совпадение и по картам бросков, и по темпу"
+        return f"Совпадения {an['count_str']} ({an['hits_str']}) | Карта {an['hm_pct']:.1f}%, Темп {an['stat_pct']:.1f}% — {nature}"
+
+    def compare_two_reports(self):
+        pa = filedialog.askopenfilename(title="Выберите CSV-отчёт NHL Команды А", filetypes=[("CSV files", "*.csv")])
+        if not pa:
+            return
+        pb = filedialog.askopenfilename(title="Выберите CSV-отчёт NHL Команды Б", filetypes=[("CSV files", "*.csv")])
+        if not pb:
+            return
+        try:
+            ra, rb = self._parse_nhl_csv(pa), self._parse_nhl_csv(pb)
+        except Exception as err:
+            messagebox.showerror("Ошибка чтения отчётов NHL", str(err))
+            return
+
+        win = tk.Toplevel(self.root)
+        win.title(f"Итоговое сравнение NHL: {ra['team']} vs {rb['team']}")
+        win.geometry("1260x760")
+        win.configure(bg="#18191c")
+
+        top = tk.Frame(win, bg="#202225", padx=12, pady=8)
+        top.pack(fill=tk.X)
+        tk.Label(
+            top,
+            text=f"🏒 ИТОГОВОЕ ТАКТИЧЕСКОЕ СРАВНЕНИЕ NHL: {ra['team'].upper()}  vs  {rb['team'].upper()}",
+            bg="#202225",
+            fg="#faa61a",
+            font=("Arial", 11, "bold"),
+        ).pack(side=tk.LEFT)
+
+        rows_out = []
+        def save_cmp():
+            sa = re.sub(r'[<>:"/\\|?*]+', "_", ra["team"]).strip(" .")
+            sb = re.sub(r'[<>:"/\\|?*]+', "_", rb["team"]).strip(" .")
+            xp = filedialog.asksaveasfilename(
+                parent=win,
+                defaultextension=".xlsx",
+                initialfile=f"NHL_Compare_{sa}_vs_{sb}.xlsx",
+                filetypes=[("Excel", "*.xlsx")],
+            )
+            if xp:
+                dfc = pd.DataFrame(rows_out)
+                dfc.to_excel(xp, index=False)
+                dfc.to_csv(os.path.splitext(xp)[0] + ".csv", index=False, sep=";", encoding="cp1251", errors="replace")
+                messagebox.showinfo("Сохранено", f"Итоговое сравнение сохранено:\n{xp}", parent=win)
+
+        tk.Button(top, text="💾 Сохранить сравнение в Excel и CSV", bg="#3ba55c", fg="white", font=("Arial", 9, "bold"), command=save_cmp).pack(side=tk.RIGHT)
+
+        frm = tk.Frame(win, bg="#282b30")
+        frm.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        tr = ttk.Treeview(frm, columns=("sec", "ca", "cb", "nt"), show="headings", height=24)
+        vsb = ttk.Scrollbar(frm, orient="vertical", command=tr.yview)
+        tr.configure(yscrollcommand=vsb.set)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        tr.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        tr.heading("sec", text="Блок / Показатель / Матч")
+        tr.heading("ca", text=f"Команда А: {ra['team']}")
+        tr.heading("cb", text=f"Команда Б: {rb['team']}")
+        tr.heading("nt", text="Разница / Аналитическое пояснение")
+        tr.column("sec", width=230, anchor="w")
+        tr.column("ca", width=360, anchor="w")
+        tr.column("cb", width=360, anchor="w")
+        tr.column("nt", width=270, anchor="w")
+
+        def add(sec, va, vb, nt=""):
+            tr.insert("", tk.END, values=(sec, va, vb, nt))
+            rows_out.append({"Блок / Показатель": sec, f"Команда А ({ra['team']})": va, f"Команда Б ({rb['team']})": vb, "Разница / Пояснение": nt})
+
+        add(f"=== 1. МАТЧИ СЕРИИ: {ra['team'].upper()} ===", "", "", "Поматчевый разбор каждого тура")
+        for m in ra["matches"]:
+            an_txt = ", ".join(m["top_analogs"][:2]) if m["top_analogs"] else "нет аналогов >=70%"
+            add(f"{ra['team']} — М{m['idx']} ({m['date']})", self._describe_nhl_match(m), "—", f"Близкие аналоги: {an_txt}")
+
+        add(f"=== 2. МАТЧИ СЕРИИ: {rb['team'].upper()} ===", "", "", "Поматчевый разбор каждого тура")
+        for m in rb["matches"]:
+            an_txt = ", ".join(m["top_analogs"][:2]) if m["top_analogs"] else "нет аналогов >=70%"
+            add(f"{rb['team']} — М{m['idx']} ({m['date']})", "—", self._describe_nhl_match(m), f"Близкие аналоги: {an_txt}")
+
+        add("=== 3. ИТОГОВЫЕ КОМАНДЫ-АНАЛОГИ (ПОМАТЧЕВО) ===", "", "", "Природа схожести эталонов")
+        for an in ra["analogs"]:
+            add(f"Аналог {ra['team']}: {an['team']} ({an['date']})", self._describe_nhl_analog(an), "—", f"Итоговое совпадение: {an['total_pct']:.1f}%")
+        for an in rb["analogs"]:
+            add(f"Аналог {rb['team']}: {an['team']} ({an['date']})", "—", self._describe_nhl_analog(an), f"Итоговое совпадение: {an['total_pct']:.1f}%")
+
+        add("=== 4. ИТОГОВЫЕ СРЕДНИЕ И ТЕКСТОВЫЙ ВЫВОД ===", "", "", "Сводка по всей серии")
+        add("Средняя доля бросков (SOG%)", f"{ra['share']:.1f}%", f"{rb['share']:.1f}%", f"Перевес по контролю шайбы у {ra['team'] if ra['share'] >= rb['share'] else rb['team']} (+{abs(ra['share'] - rb['share']):.1f}%)")
+        add("Средние броски в створ за игру", f"{ra['sog']:.1f}", f"{rb['sog']:.1f}", f"Выше бросковая активность у {ra['team'] if ra['sog'] >= rb['sog'] else rb['team']} (+{abs(ra['sog'] - rb['sog']):.1f} бр.)")
+        add("Силовые приёмы (Hits) за игру", f"{ra['hits']:.1f}", f"{rb['hits']:.1f}", f"Жёстче играет в тело {ra['team'] if ra['hits'] >= rb['hits'] else rb['team']}")
+        add("Блокированные броски за игру", f"{ra['blocks']:.1f}", f"{rb['blocks']:.1f}", f"Плотнее блокирует броски {ra['team'] if ra['blocks'] >= rb['blocks'] else rb['team']}")
+        add("Общая стабильность серии", ra["stab"], rb["stab"], f"Найдено аналогов >=70%: {len(ra['analogs'])} у {ra['team']} против {len(rb['analogs'])} у {rb['team']}")
+
+        b2b_a = sum(1 for m in ra["matches"] if "B2B" in m["rest"])
+        b2b_b = sum(1 for m in rb["matches"] if "B2B" in m["rest"])
+        common = sorted({a["team"] for a in ra["analogs"]}.intersection({b["team"] for b in rb["analogs"]}))
+        add(
+            "ТЕКСТОВЫЙ ВЫВОД ПО СТОЛКНОВЕНИЮ",
+            f"Усталость B2B в серии: {b2b_a} игр(ы)",
+            f"Усталость B2B в серии: {b2b_b} игр(ы)",
+            f"Общие тактические аналоги: {', '.join(common) if common else 'нет (разные игровые модели)'}",
+        )
 
 if __name__ == "__main__":
     root = tk.Tk()
