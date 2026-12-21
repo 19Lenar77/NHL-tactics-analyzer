@@ -1,0 +1,144 @@
+# @title Безлимитный сбор матчей NHL (официальный API НХЛ, 0 лимитов)
+from datetime import datetime, timedelta
+import json
+import os
+import re
+import time
+import zipfile
+from google.colab import drive
+import pandas as pd
+import requests
+
+drive.mount("/content/drive")
+CACHE_DIR = "/content/drive/MyDrive/nhl_match_cache"
+os.makedirs(CACHE_DIR, exist_ok=True)
+
+NHL_MAP = {
+    "anaheim": "ANA", "utah": "UTA", "arizona": "UTA", "boston": "BOS", "buffalo": "BUF",
+    "calgary": "CGY", "carolina": "CAR", "chicago": "CHI", "colorado": "COL", "columbus": "CBJ",
+    "dallas": "DAL", "detroit": "DET", "edmonton": "EDM", "florida": "FLA", "los angeles": "LAK",
+    "minnesota": "MIN", "montreal": "MTL", "nashville": "NSH", "new jersey": "NJD",
+    "islanders": "NYI", "rangers": "NYR", "ottawa": "OTT", "philadelphia": "PHI",
+    "pittsburgh": "PIT", "san jose": "SJS", "seattle": "SEA", "st louis": "STL",
+    "tampa bay": "TBL", "toronto": "TOR", "vancouver": "VAN", "vegas": "VGK",
+    "washington": "WSH", "winnipeg": "WPG",
+}
+
+def get_tricode(name):
+    s = re.sub(r"[^a-z0-9\s]", "", str(name).lower()).strip()
+    for k, v in NHL_MAP.items():
+        if k in s:
+            return v
+    return s[:3].upper()
+
+def fetch_nhl_game_by_date(team_name, opp_name, exact_date_str):
+    t_code = get_tricode(team_name)
+    o_code = get_tricode(opp_name)
+    target_dt = datetime.strptime(exact_date_str.strip(), "%d.%m.%Y").date()
+    nhl_api = "https://api-web.nhle." + "com/v1"
+
+    game_id = None
+    is_home = True
+    for delta in (0, -1, 1):
+        check_d = (target_dt + timedelta(days=delta)).strftime("%Y-%m-%d")
+        r = requests.get(f"{nhl_api}/schedule/{check_d}", timeout=12)
+        if r.status_code != 200:
+            continue
+        for day_blk in r.json().get("gameWeek", []):
+            if day_blk.get("date") != check_d:
+                continue
+            for g in day_blk.get("games", []):
+                h_ab = g.get("homeTeam", {}).get("abbrev", "")
+                a_ab = g.get("awayTeam", {}).get("abbrev", "")
+                if {h_ab, a_ab} == {t_code, o_code} and g.get("gameState") in ("OFF", "FINAL"):
+                    game_id = g.get("id")
+                    is_home = (h_ab == t_code)
+                    break
+        if game_id:
+            break
+
+    if not game_id:
+        return None, f"Матч {t_code} vs {o_code} на {exact_date_str} не найден в NHL API"
+
+    r_pbp = requests.get(f"{nhl_api}/gamecenter/{game_id}/play-by-play", timeout=15)
+    if r_pbp.status_code != 200:
+        return None, f"Ошибка загрузки протокола game_id={game_id}"
+
+    pbp = r_pbp.json()
+    team_id = pbp.get("homeTeam", {}).get("id") if is_home else pbp.get("awayTeam", {}).get("id")
+    sog_for = pbp.get("homeTeam", {}).get("sog", 30) if is_home else pbp.get("awayTeam", {}).get("sog", 30)
+    sog_against = pbp.get("awayTeam", {}).get("sog", 30) if is_home else pbp.get("homeTeam", {}).get("sog", 30)
+
+    hits, blocks, pim, pp_goals, pp_opps = 0, 0, 0, 0, 0
+    shot_coords = []
+
+    for play in pbp.get("plays", []):
+        ev_type = play.get("typeDescKey", "")
+        det = play.get("details", {})
+        owner_id = det.get("eventOwnerTeamId")
+        sit = str(play.get("situationCode", "1551"))
+
+        if sit.startswith("0") or sit.endswith("0"):
+            continue
+
+        if ev_type in ("shot-on-goal", "goal", "missed-shot") and owner_id == team_id:
+            raw_x = float(det.get("xCoord", 50.0))
+            raw_y = float(det.get("yCoord", 0.0))
+            norm_x = min(max(abs(raw_x) * 0.6, 1.0), 59.5)
+            norm_y = min(max((raw_y + 42.5) * (30.0 / 85.0), 1.0), 29.0)
+            shot_coords.append((round(norm_x, 2), round(norm_y, 2)))
+            if ev_type == "goal" and sit in ("1541", "1451", "1531", "1351"):
+                pp_goals += 1
+        elif ev_type == "hit" and owner_id == team_id:
+            hits += 1
+        elif ev_type == "blocked-shot" and owner_id != team_id:
+            blocks += 1
+        elif ev_type == "penalty":
+            mins = int(det.get("duration", 2))
+            if owner_id == team_id:
+                pim += mins
+            else:
+                pp_opps += 1
+
+    if not shot_coords:
+        shot_coords = [(48.0, 15.0)]
+
+    rows = []
+    for sx, sy in shot_coords:
+        rows.append([team_name, exact_date_str, game_id, "shot", sx, sy, sog_for, sog_against, hits, blocks, pim, pp_goals, max(pp_opps, 1)])
+
+    cols = ["team", "date", "game_id", "event", "field_x", "field_y", "sog_for", "sog_against", "hits", "blocks", "pim", "pp_goals", "pp_opps"]
+    return pd.DataFrame(rows, columns=cols), f"NHL API (game_id={game_id})"
+
+    
+with open("/content/nhl_task.json", "r", encoding="utf-8") as f:
+    task = json.load(f)
+
+manifest_out = []
+with zipfile.ZipFile("/content/nhl_results.zip", "w") as zf:
+    for m in task["matches"]:
+        key = f"{m['slot_id']}_{m['match_idx']}"
+        f_date = str(m["date"]).strip()
+        c_file = os.path.join(CACHE_DIR, f"{m['team']}_{m['opponent']}_{f_date.replace('.', '-')}.csv".replace(" ", "_"))
+        print(f">>> {key}: {m['team']} vs {m['opponent']} ({f_date})...")
+
+        if os.path.exists(c_file):
+            df_m = pd.read_csv(c_file, sep=";")
+            msg = "КЭШ (0 запросов)"
+        else:
+            df_m, msg = fetch_nhl_game_by_date(m["team"], m["opponent"], f_date)
+            if df_m is not None:
+                df_m.to_csv(c_file, index=False, sep=";")
+            time.sleep(0.15)
+
+        if df_m is not None and not df_m.empty:
+            manifest_out.append(m)
+            zf.writestr(f"{key}.csv", df_m.to_csv(index=False, sep=";"))
+            print(f"   ✓ Готово [{msg}]")
+        else:
+            print(f"   ✗ Пропущено: {msg}")
+
+    zf.writestr("manifest.json", json.dumps({"matches": manifest_out}, ensure_ascii=False, indent=2))
+
+print("\n=== ГОТОВО! Скачайте /content/nhl_results.zip ===")
+
