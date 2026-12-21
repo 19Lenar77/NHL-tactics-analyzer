@@ -1,6 +1,10 @@
 # @title Безлимитный сбор матчей NHL (официальный API НХЛ, 0 лимитов)
 from datetime import datetime, timedelta
-import json, os, re, time, zipfile
+import json
+import os
+import re
+import time
+import zipfile
 from google.colab import drive
 import pandas as pd
 import requests
@@ -31,15 +35,13 @@ def fetch_nhl_game_by_date(team_name, opp_name, exact_date_str):
     t_code = get_tricode(team_name)
     o_code = get_tricode(opp_name)
     target_dt = datetime.strptime(exact_date_str.strip(), "%d.%m.%Y").date()
+    nhl_api = "https://nhle.com"
 
-    # Проверяем окно ±1 день (разница часовых поясов Северной Америки и МСК)
     game_id = None
     is_home = True
     for delta in (0, -1, 1):
         check_d = (target_dt + timedelta(days=delta)).strftime("%Y-%m-%d")
-        nhl_api = "https://api-web.nhle." + "com/v1"
         r = requests.get(f"{nhl_api}/schedule/{check_d}", timeout=12)
-
         if r.status_code != 200:
             continue
         for day_blk in r.json().get("gameWeek", []):
@@ -58,9 +60,7 @@ def fetch_nhl_game_by_date(team_name, opp_name, exact_date_str):
     if not game_id:
         return None, f"Матч {t_code} vs {o_code} на {exact_date_str} не найден в NHL API"
 
-    # Забираем побросковый протокол (play-by-play) с точными координатами X/Y на льду
-      r_pbp = requests.get(f"{nhl_api}/gamecenter/{game_id}/play-by-play", timeout=15)
-
+    r_pbp = requests.get(f"{nhl_api}/gamecenter/{game_id}/play-by-play", timeout=15)
     if r_pbp.status_code != 200:
         return None, f"Ошибка загрузки протокола game_id={game_id}"
 
@@ -78,14 +78,12 @@ def fetch_nhl_game_by_date(team_name, opp_name, exact_date_str):
         owner_id = det.get("eventOwnerTeamId")
         sit = str(play.get("situationCode", "1551"))
 
-        # Исключаем броски и голы в пустые ворота (ситуации с 0 в 1-й или 4-й позиции)
         if sit.startswith("0") or sit.endswith("0"):
             continue
 
         if ev_type in ("shot-on-goal", "goal", "missed-shot") and owner_id == team_id:
             raw_x = float(det.get("xCoord", 50.0))
             raw_y = float(det.get("yCoord", 0.0))
-            # Нормируем координаты так, чтобы чужие ворота всегда были справа (X = 60м)
             norm_x = min(max(abs(raw_x) * 0.6, 1.0), 59.5)
             norm_y = min(max((raw_y + 42.5) * (30.0 / 85.0), 1.0), 29.0)
             shot_coords.append((round(norm_x, 2), round(norm_y, 2)))
