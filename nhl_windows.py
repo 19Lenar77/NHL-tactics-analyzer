@@ -306,7 +306,7 @@ class NHLTacticsApp:
             self.export_rows.append({"Команда": f"ИТОГ: {c['team']}", "Дата": c["date"], "Детали": hs, "Отдых": f"{len(ent['h'])}/{n}", "Совпадение": best[1], "Карта": best[2], "Темп": best[3]})
         self.btn_exp.config(state=tk.NORMAL)
 
-      def export_xls(self):
+     def export_xls(self):
         if not self.export_rows:
             return
         fm = self.main_blk.matches_data[0]
