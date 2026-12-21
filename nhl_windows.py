@@ -305,8 +305,7 @@ class NHLTacticsApp:
             self.tree.insert(psum, tk.END, values=(f"  ↳ {c['team']} (vs {c['opponent']})", c["date"], hs, self._fmt((c.get("sig") or {}).get("raw_info", {})), f"{best[2]}%", f"{best[3]}%", f"{c.get('match_stability', 100)}%"))
             self.export_rows.append({"Команда": f"ИТОГ: {c['team']}", "Дата": c["date"], "Детали": hs, "Отдых": f"{len(ent['h'])}/{n}", "Совпадение": best[1], "Карта": best[2], "Темп": best[3]})
         self.btn_exp.config(state=tk.NORMAL)
-
-     def export_xls(self):
+    def export_xls(self):
         if not self.export_rows:
             return
         fm = self.main_blk.matches_data[0]
