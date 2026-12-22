@@ -160,8 +160,7 @@ class NHLTeamBlockWidget(tk.Frame):
         self.text_urls.pack(fill="x", padx=8, pady=(2, 6))
 
         # Ctrl+V на русской и английской раскладке
-        for seq in ("<Control-v>", "<Control-V>", "<Control-м>", "<Control-М>"):
-            self.text_urls.bind(seq, self._paste_clip)
+        self.text_urls.bind("<Control-KeyPress>", lambda e: self._paste_clip() if e.keycode == 86 else None)
         self.text_urls.bind("<Button-3>", self._show_context_menu)
 
         btn_frame = tk.Frame(self, bg=BG_LIGHT)
