@@ -67,3 +67,43 @@ def save_styled_nhl_excel(df, xlsx_path, sheet_name="NHL_Анализ", row_role
                 val = str(ws.cell(row=r, column=c).value or "")
                 lines = max(lines, sum(max(1, math.ceil(len(p) / w)) for p in val.split("\n")))
             ws.row_dimensions[r].height = max(22, lines * 15 + 6)
+import html
+
+def save_excel2003_xls(df, xls_path, sheet_name="NHL_Анализ", row_roles=None):
+    """Сохраняет таблицу в формат .xls (HTML/XML для Excel 2003) с сохранением цветов и переноса текста."""
+    bg_map = {
+        "section": "#334155",
+        "team_a": "#FFF9DB",
+        "team_b": "#EBFBEE",
+        "verdict": "#E7F5FF",
+        "sub": "#F8FAFC",
+    }
+    out = [
+        '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://w3.org">',
+        '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">',
+        "<style>",
+        "table { border-collapse: collapse; font-family: Calibri, Arial, sans-serif; font-size: 10pt; }",
+        "th { background-color: #1F2937; color: #FFFFFF; font-weight: bold; border: 1px solid #9CA3AF; padding: 6px 8px; text-align: center; }",
+        "td { border: 1px solid #D0D7DE; padding: 5px 8px; vertical-align: middle; white-space: normal; mso-data-placement: same-cell; }",
+        "</style></head><body><table><tr>",
+    ]
+    for col in df.columns:
+        out.append(f"<th>{html.escape(str(col))}</th>")
+    out.append("</tr>")
+
+    for idx, (_, row) in enumerate(df.iterrows()):
+        role = row_roles[idx] if (row_roles and idx < len(row_roles)) else "norm"
+        bg = bg_map.get(role, "#FFFFFF")
+        color = "#FFFFFF" if role == "section" else "#111827"
+        weight = "bold" if role in ("section", "verdict") else "normal"
+        out.append("<tr>")
+        for c_i, val in enumerate(row.tolist()):
+            txt = html.escape(str(val if val is not None else "")).replace("\n", "<br>")
+            align = "center" if (c_i in (1, 4, 5, 6) and role != "section" and len(df.columns) >= 6) else "left"
+            out.append(f'<td style="background-color:{bg}; color:{color}; font-weight:{weight}; text-align:{align};">{txt}</td>')
+        out.append("</tr>")
+
+    out.append("</table></body></html>")
+    with open(xls_path, "w", encoding="utf-8-sig") as f:
+        f.write("".join(out))
+
