@@ -897,4 +897,760 @@ class NHLTacticsAnalyzer(tk.Tk):
             self.report_tree.delete(iid)
 
     # ---------------- Отчёт: добавление строки ----------------
-    def _add_report
+        def _add_report_row(self, data, role="norm"):
+        """Добавить строку в отчёт (внутренний список + дерево)."""
+        row = {c: "" for c in REPORT_COLUMNS}
+        row.update(data or {})
+        row["_role"] = role
+        self.report_rows.append(row)
+        values = [row.get(c, "") for c in REPORT_COLUMNS]
+        self.report_tree.insert("", "end", values=values)
+        return row
+
+    # ---------------- Отчёт: запуск сравнения ----------------
+    def _on_run_comparison(self):
+        if self.main_block is None:
+            messagebox.showerror("Ошибка", "Не инициализирован блок основной команды.")
+            return
+
+        main_matches = self.main_block.get_matches()
+        if not main_matches:
+            messagebox.showwarning("Внимание",
+                                   "Добавьте ссылки основной команды и распознайте их.")
+            return
+
+        for m in main_matches:
+            if not m.get("signature"):
+                messagebox.showerror(
+                    "Ошибка",
+                    f"Матч #{m['match_idx']} основной команды не имеет сигнатуры.\n"
+                    "Загрузите nhl_results.zip с готовыми сигнатурами."
+                )
+                return
+
+        # --- Динамика серии основной команды ---
+        try:
+            analyze_nhl_series_dynamics(main_matches)
+        except Exception as e:
+            messagebox.showwarning("Внимание",
+                                   f"Не удалось рассчитать динамику серии:\n{e}")
+
+        # --- Динамика серий команд сравнения ---
+        cand_matches_all = []
+        for block in self.candidate_blocks:
+            bm = [m for m in block.get_matches() if m.get("signature")]
+            if bm:
+                try:
+                    analyze_nhl_series_dynamics(bm)
+                except Exception:
+                    pass
+                cand_matches_all.extend(bm)
+
+        if not cand_matches_all:
+            messagebox.showwarning("Внимание",
+                                   "Нет ни одного матча команды сравнения с сигнатурой.")
+            return
+
+        # --- Построение отчёта ---
+        self._clear_report_tree()
+        self.report_rows = []
+
+        main_team_name = main_matches[0].get("team", "Основная команда") or "Основная команда"
+        self._add_report_row(
+            {"section": f"ОСНОВНАЯ КОМАНДА — ПОМАТЧЕВЫЙ РАЗБОР: {main_team_name}"},
+            role="section",
+        )
+
+        for mm in main_matches:
+            sig = mm.get("signature") or {}
+            info = sig.get("raw_info", {}) if isinstance(sig, dict) else {}
+            stats = mm.get("stats") or info or {}
+
+            sog_share = _safe_float(stats.get("sog_share"))
+            # sog_share может быть уже в процентах (0..100) либо в долях (0..1)
+            sog_share_pct = sog_share * 100.0 if sog_share <= 1.5 else sog_share
+
+            fatigue = mm.get("fatigue_label", "") or ""
+            comment = "B2B" if mm.get("is_b2b") else ""
+
+            self._add_report_row(
+                {
+                    "section": f"Матч #{mm.get('match_idx')}",
+                    "team": mm.get("team", ""),
+                    "opponent": mm.get("opponent", ""),
+                    "date": mm.get("date", ""),
+                    "sog_share": f"{sog_share_pct:.1f}",
+                    "sog": str(_safe_int(stats.get("sog_for"))),
+                    "hits": str(_safe_int(stats.get("hits"))),
+                    "blocks": str(_safe_int(stats.get("blocks"))),
+                    "pim": str(_safe_int(stats.get("pim"))),
+                    "fatigue": fatigue,
+                    "stability": f"{_safe_float(mm.get('match_stability')):.2f}",
+                    "comment": comment,
+                },
+                role="team_a",
+            )
+
+            # --- Совпадения с эталонами ---
+            similar = []
+            for cm in cand_matches_all:
+                try:
+                    total, hm, stat = compute_nhl_similarity(
+                        mm["signature"], cm["signature"],
+                        _safe_float(mm.get("match_stability")),
+                        _safe_float(cm.get("match_stability")),
+                        _safe_float(mm.get("trend_delta")),
+                        _safe_float(cm.get("trend_delta")),
+                    )
+                except Exception:
+                    continue
+                if _safe_float(total) >= SIMILARITY_THRESHOLD:
+                    similar.append((_safe_float(total), _safe_float(hm),
+                                    _safe_float(stat), cm))
+
+            similar.sort(key=lambda x: x[0], reverse=True)
+
+            if not similar:
+                self._add_report_row(
+                    {
+                        "section": "  → эталон",
+                        "comment": f"Совпадений ≥ {SIMILARITY_THRESHOLD:.1f}% нет",
+                    },
+                    role="sub",
+                )
+            else:
+                for total, hm, stat, cm in similar:
+                    nature = "зоны бросков" if hm >= stat else "темп/физика"
+                    self._add_report_row(
+                        {
+                            "section": "  → эталон",
+                            "team": cm.get("team", ""),
+                            "opponent": cm.get("opponent", ""),
+                            "date": cm.get("date", ""),
+                            "sim_total": f"{total:.1f}",
+                            "sim_hm": f"{hm:.1f}",
+                            "sim_stat": f"{stat:.1f}",
+                            "comment": f"слот #{cm.get('slot_id', '')}, {nature}",
+                        },
+                        role="sub",
+                    )
+
+        # --- Итоговый рейтинг ---
+        self._add_report_row(
+            {"section": "🏆 ИТОГОВЫЙ РЕЙТИНГ NHL"}, role="section"
+        )
+
+        agg = {}
+        for block in self.candidate_blocks:
+            bmatches = [m for m in block.get_matches() if m.get("signature")]
+            if not bmatches:
+                continue
+            team_name = bmatches[0].get("team", "") or f"Команда #{block.slot_id}"
+            counts = 0
+            total_sum = hm_sum = stat_sum = 0.0
+            dates_hit = []
+            for mm in main_matches:
+                for cm in bmatches:
+                    try:
+                        total, hm, stat = compute_nhl_similarity(
+                            mm["signature"], cm["signature"],
+                            _safe_float(mm.get("match_stability")),
+                            _safe_float(cm.get("match_stability")),
+                            _safe_float(mm.get("trend_delta")),
+                            _safe_float(cm.get("trend_delta")),
+                        )
+                    except Exception:
+                        continue
+                    if _safe_float(total) >= SIMILARITY_THRESHOLD:
+                        counts += 1
+                        total_sum += _safe_float(total)
+                        hm_sum += _safe_float(hm)
+                        stat_sum += _safe_float(stat)
+                        d = mm.get("date", "")
+                        if d and d not in dates_hit:
+                            dates_hit.append(d)
+            if counts > 0:
+                agg[team_name] = {
+                    "slot_id": block.slot_id,
+                    "counts": counts,
+                    "avg_total": total_sum / counts,
+                    "avg_hm": hm_sum / counts,
+                    "avg_stat": stat_sum / counts,
+                    "dates": dates_hit,
+                }
+
+        if not agg:
+            self._add_report_row(
+                {
+                    "section": "—",
+                    "comment": f"Ни одна команда не набрала ≥ {SIMILARITY_THRESHOLD:.1f}%",
+                },
+                role="verdict",
+            )
+        else:
+            for team_name, inf in sorted(
+                agg.items(), key=lambda kv: kv[1]["avg_total"], reverse=True
+            ):
+                nature = ("зоны бросков" if inf["avg_hm"] >= inf["avg_stat"]
+                          else "темп/физика")
+                self._add_report_row(
+                    {
+                        "section": f"#{inf['slot_id']}",
+                        "team": team_name,
+                        "sim_total": f"{inf['avg_total']:.1f}",
+                        "sim_hm": f"{inf['avg_hm']:.1f}",
+                        "sim_stat": f"{inf['avg_stat']:.1f}",
+                        "comment": (f"совпадений: {inf['counts']}, {nature}, "
+                                    f"матчи: {', '.join(inf['dates'])}"),
+                    },
+                    role="verdict",
+                )
+
+        # Сохраняем DataFrame + роли для последующего сохранения
+        self._last_report_roles = [r.get("_role", "norm") for r in self.report_rows]
+        self._last_report_df = pd.DataFrame(
+            [{k: r.get(k, "") for k in REPORT_COLUMNS} for r in self.report_rows]
+        )
+
+        messagebox.showinfo("Готово", "Сравнение выполнено. Отчёт построен.")
+
+    # ---------------- Отчёт: сохранение в Excel и CSV ----------------
+    def _on_save_excel(self):
+        if self._last_report_df is None or self._last_report_df.empty:
+            messagebox.showwarning("Внимание",
+                                   "Сначала выполните сравнение (▶ ЗАПУСТИТЬ).")
+            return
+
+        main_matches = self.main_block.get_matches() if self.main_block else []
+        if not main_matches:
+            messagebox.showwarning("Внимание", "Нет данных основной команды.")
+            return
+
+        team_name = main_matches[0].get("team", "") or "Команда"
+        first_date = main_matches[0].get("date", "") or "no_date"
+
+        safe_team = "".join(
+            ch if (ch.isalnum() or ch in "-_") else "_"
+            for ch in team_name
+        ).strip("_") or "Team"
+
+        safe_date = "".join(
+            ch if (ch.isalnum() or ch in "-_") else "_"
+            for ch in first_date
+        ).strip("_") or "no_date"
+
+        default_name = f"NHL_{safe_team}_{safe_date}.xlsx"
+
+        path = filedialog.asksaveasfilename(
+            title="Сохранить отчёт NHL",
+            defaultextension=".xlsx",
+            initialfile=default_name,
+            filetypes=[("Excel", "*.xlsx"), ("CSV", "*.csv")],
+        )
+        if not path:
+            return
+
+        try:
+            df = pd.DataFrame(
+                [{k: r.get(k, "") for k in REPORT_COLUMNS} for r in self.report_rows]
+            )
+            df = df.rename(columns=REPORT_HEADINGS)
+            row_roles = list(self._last_report_roles or
+                             [r.get("_role", "norm") for r in self.report_rows])
+
+            base, ext = os.path.splitext(path)
+            ext = ext.lower()
+
+            if ext == ".csv":
+                csv_path = path
+                xlsx_path = base + ".xlsx"
+            else:
+                xlsx_path = path if ext == ".xlsx" else path + ".xlsx"
+                csv_path = os.path.splitext(xlsx_path)[0] + ".csv"
+
+            save_styled_nhl_excel(
+                df, xlsx_path, sheet_name="NHL_Анализ", row_roles=row_roles
+            )
+            df.to_csv(csv_path, sep=";", encoding="cp1251", index=False)
+
+            messagebox.showinfo(
+                "Сохранено",
+                f"Excel:\n{xlsx_path}\n\nCSV:\n{csv_path}",
+            )
+        except Exception as e:
+            messagebox.showerror("Ошибка",
+                                 f"Не удалось сохранить отчёт:\n{e}")
+
+    # ---------------- Сравнение двух отчётов ----------------
+    def _on_compare_reports(self):
+        CompareReportsDialog(self)
+
+
+# ---------------------------------------------------------------------------
+#                    ДИАЛОГ «СРАВНИТЬ 2 ОТЧЁТА NHL»
+# ---------------------------------------------------------------------------
+class CompareReportsDialog(tk.Toplevel):
+    """Окно сравнения двух отчётов NHL (Команда А vs Команда Б)."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.title("⚖ Сравнить 2 отчёта NHL (Команда А vs Команда Б)")
+        self.geometry("1180x760")
+        self.minsize(1000, 620)
+        self.configure(bg=BG_DARK)
+
+        self.path_a = tk.StringVar()
+        self.path_b = tk.StringVar()
+        self.summary_rows = []
+        self.summary_roles = []
+
+        self._build_ui()
+
+    # ---------------- UI ----------------
+    def _build_ui(self):
+        frm = tk.Frame(self, bg=BG_DARK)
+        frm.pack(fill="x", padx=12, pady=12)
+
+        tk.Label(frm, text="Команда А:", bg=BG_DARK, fg="#facc15",
+                 font=("Calibri", 11, "bold")).grid(
+            row=0, column=0, sticky="w", padx=(0, 8)
+        )
+        tk.Entry(frm, textvariable=self.path_a, bg=BG_INPUT, fg=FG_TEXT,
+                 relief="flat", font=("Consolas", 9)).grid(
+            row=0, column=1, sticky="ew", padx=(0, 8)
+        )
+        b_a = tk.Button(frm, text="Выбрать…", command=self._pick_a)
+        _style_button(b_a)
+        b_a.grid(row=0, column=2)
+
+        tk.Label(frm, text="Команда Б:", bg=BG_DARK, fg="#86efac",
+                 font=("Calibri", 11, "bold")).grid(
+            row=1, column=0, sticky="w", padx=(0, 8), pady=(8, 0)
+        )
+        tk.Entry(frm, textvariable=self.path_b, bg=BG_INPUT, fg=FG_TEXT,
+                 relief="flat", font=("Consolas", 9)).grid(
+            row=1, column=1, sticky="ew", padx=(0, 8), pady=(8, 0)
+        )
+        b_b = tk.Button(frm, text="Выбрать…", command=self._pick_b)
+        _style_button(b_b)
+        b_b.grid(row=1, column=2, pady=(8, 0))
+
+        frm.columnconfigure(1, weight=1)
+
+        btn_frame = tk.Frame(self, bg=BG_DARK)
+        btn_frame.pack(fill="x", padx=12, pady=(0, 8))
+
+        b_run = tk.Button(
+            btn_frame, text="▶ Сравнить и сохранить в Excel",
+            command=self._run_compare,
+        )
+        _style_button(b_run, bg=ACCENT, fg="white")
+        b_run.configure(font=("Calibri", 11, "bold"))
+        b_run.pack(side="left", padx=(0, 8), ipadx=10, ipady=5)
+
+        b_close = tk.Button(btn_frame, text="Закрыть", command=self.destroy)
+        _style_button(b_close)
+        b_close.pack(side="left", ipadx=6, ipady=4)
+
+        tree_frame = tk.Frame(self, bg=BG_DARK)
+        tree_frame.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+
+        cols = ("metric", "a", "b", "diff")
+        self.tree = ttk.Treeview(tree_frame, columns=cols, show="headings")
+        for c, txt, w, anch in (
+            ("metric", "Показатель",                    340, "w"),
+            ("a",      "Команда А",                     260, "w"),
+            ("b",      "Команда Б",                     260, "w"),
+            ("diff",   "Разница / Комментарий",         240, "w"),
+        ):
+            self.tree.heading(c, text=txt)
+            self.tree.column(c, width=w, anchor=anch)
+
+        ysb = ttk.Scrollbar(tree_frame, orient="vertical",
+                            command=self.tree.yview)
+        xsb = ttk.Scrollbar(tree_frame, orient="horizontal",
+                            command=self.tree.xview)
+        self.tree.configure(yscrollcommand=ysb.set, xscrollcommand=xsb.set)
+
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        ysb.grid(row=0, column=1, sticky="ns")
+        xsb.grid(row=1, column=0, sticky="ew")
+        tree_frame.rowconfigure(0, weight=1)
+        tree_frame.columnconfigure(0, weight=1)
+
+    # ---------------- Выбор файлов ----------------
+    def _pick_a(self):
+        p = filedialog.askopenfilename(
+            parent=self, title="Отчёт Команды А",
+            filetypes=[("Excel/CSV", "*.xlsx *.csv"), ("Все файлы", "*.*")],
+        )
+        if p:
+            self.path_a.set(p)
+
+    def _pick_b(self):
+        p = filedialog.askopenfilename(
+            parent=self, title="Отчёт Команды Б",
+            filetypes=[("Excel/CSV", "*.xlsx *.csv"), ("Все файлы", "*.*")],
+        )
+        if p:
+            self.path_b.set(p)
+
+    # ---------------- Загрузка отчёта ----------------
+    @staticmethod
+    def _load_report(path):
+        low = path.lower()
+        if low.endswith(".csv"):
+            try:
+                return pd.read_csv(path, sep=";", encoding="cp1251")
+            except Exception:
+                return pd.read_csv(path, sep=";", encoding="utf-8")
+        return pd.read_excel(path, sheet_name=0)
+
+    # ---------------- Разбор отчёта ----------------
+    @staticmethod
+    def _match_rows(df):
+        """Вернуть список словарей-строк с матчами основной команды."""
+        out = []
+        for _, row in df.iterrows():
+            sec = str(row.get("Раздел", "")).strip()
+            if sec.startswith("Матч #"):
+                out.append(row.to_dict())
+        return out
+
+    @staticmethod
+    def _analog_rows(df):
+        """Вернуть список словарей-строк с эталонами."""
+        out = []
+        for _, row in df.iterrows():
+            sec = str(row.get("Раздел", "")).strip()
+            if sec.startswith("→"):
+                out.append(row.to_dict())
+        return out
+
+    @staticmethod
+    def _detect_team_name(df):
+        for _, row in df.iterrows():
+            team = str(row.get("Команда", "")).strip()
+            if team:
+                return team
+        return "Команда"
+
+    # ---------------- Сводный разбор ----------------
+    def _build_summary(self, df_a, df_b):
+        rows = []
+        roles = []
+
+        def add(metric, a="", b="", diff="", role="norm"):
+            rows.append({"metric": metric, "a": a, "b": b, "diff": diff})
+            roles.append(role)
+
+        name_a = self._detect_team_name(df_a)
+        name_b = self._detect_team_name(df_b)
+
+        # ================= РАЗДЕЛ 1 =================
+        add(f"РАЗДЕЛ 1. Поматчевый разбор серии: {name_a}", role="section")
+        match_rows_a = self._match_rows(df_a)
+        analog_rows_a = self._analog_rows(df_a)
+
+        # Индекс аналогов по матчам (по порядку следования в отчёте)
+        def _group_analogs(match_rows, analog_rows):
+            grouped = {i: [] for i in range(len(match_rows))}
+            idx = -1
+            # В отчёте аналоги идут после каждой строки-матча
+            # поэтому восстанавливаем порядок через дату-соперника
+            # Простой способ: пройти по строкам df заново
+            return grouped
+
+        # Проходим по df напрямую, чтобы сохранить связь матч → аналоги
+        cur_match = -1
+        cur_analogs_a = []
+        cur_analogs_b = []
+
+        def _process(df, analogs_out, cur_holder, role_match, role_analog):
+            cur_idx = -1
+            for _, row in df.iterrows():
+                sec = str(row.get("Раздел", "")).strip()
+                if sec.startswith("Матч #"):
+                    cur_idx += 1
+                    analogs_out.append([])
+                    info = row.to_dict()
+                    comment_parts = []
+                    if info.get("Комментарий"):
+                        comment_parts.append(str(info["Комментарий"]).strip())
+                    fatigue = str(info.get("Усталость", "")).strip()
+                    if fatigue:
+                        comment_parts.append(f"Усталость: {fatigue}")
+                    comment_parts.append(f"Стаб: {info.get('Стабильность', '')}")
+                    add(
+                        f"  {sec}: {info.get('Соперник', '')} ({info.get('Дата', '')})",
+                        f"ДоляБр {info.get('ДоляБр %', '')}% | Броски {info.get('Броски', '')}",
+                        "",
+                        " | ".join(comment_parts),
+                        role=role_match,
+                    )
+                elif sec.startswith("→") and cur_idx >= 0:
+                    info = row.to_dict()
+                    analogs_out[cur_idx].append(info)
+                    add(
+                        f"    ↳ эталон: {info.get('Команда', '')} — {info.get('Соперник', '')} ({info.get('Дата', '')})",
+                        f"Итого {info.get('Схожесть %', '')}% "
+                        f"(Карта {info.get('Карта %', '')}% / Темп {info.get('Темп %', '')}%)",
+                        "",
+                        str(info.get("Комментарий", "")).strip(),
+                        role=role_analog,
+                    )
+
+        _process(df_a, cur_analogs_a, None, "team_a", "sub")
+
+        # ================= РАЗДЕЛ 2 =================
+        add(f"РАЗДЕЛ 2. Поматчевый разбор серии: {name_b}", role="section")
+        _process(df_b, cur_analogs_b, None, "team_b", "sub")
+
+        # ================= РАЗДЕЛ 3 =================
+        add("РАЗДЕЛ 3. Итоговые команды-аналоги", role="section")
+
+        def _aggregate_analogs(match_rows, analog_groups):
+            by_team = {}
+            for i, mrow in enumerate(match_rows):
+                match_date = str(mrow.get("Дата", "")).strip()
+                for arow in analog_groups[i]:
+                    team = str(arow.get("Команда", "")).strip()
+                    if not team:
+                        continue
+                    d = by_team.setdefault(
+                        team, {"dates": [], "total": [], "hm": [], "stat": []}
+                    )
+                    if match_date and match_date not in d["dates"]:
+                        d["dates"].append(match_date)
+                    d["total"].append(_safe_float(arow.get("Схожесть %", 0)))
+                    d["hm"].append(_safe_float(arow.get("Карта %", 0)))
+                    d["stat"].append(_safe_float(arow.get("Темп %", 0)))
+            return by_team
+
+        agg_a = _aggregate_analogs(match_rows_a, cur_analogs_a)
+        match_rows_b = self._match_rows(df_b)
+        agg_b = _aggregate_analogs(match_rows_b, cur_analogs_b)
+
+        for team, inf in sorted(
+            agg_a.items(),
+            key=lambda kv: (sum(kv[1]["total"]) / max(len(kv[1]["total"]), 1)),
+            reverse=True,
+        ):
+            n = len(inf["total"])
+            avg_total = sum(inf["total"]) / n if n else 0
+            avg_hm = sum(inf["hm"]) / n if n else 0
+            avg_stat = sum(inf["stat"]) / n if n else 0
+            nature = "зоны бросков" if avg_hm >= avg_stat else "темп/физика"
+            add(
+                f"  {name_a} → эталон: {team}",
+                f"совпадений: {n} | схожесть: {avg_total:.1f}%",
+                "",
+                f"природа: {nature} | даты: {', '.join(inf['dates'])}",
+                role="team_a",
+            )
+
+        for team, inf in sorted(
+            agg_b.items(),
+            key=lambda kv: (sum(kv[1]["total"]) / max(len(kv[1]["total"]), 1)),
+            reverse=True,
+        ):
+            n = len(inf["total"])
+            avg_total = sum(inf["total"]) / n if n else 0
+            avg_hm = sum(inf["hm"]) / n if n else 0
+            avg_stat = sum(inf["stat"]) / n if n else 0
+            nature = "зоны бросков" if avg_hm >= avg_stat else "темп/физика"
+            add(
+                f"  {name_b} → эталон: {team}",
+                "",
+                f"совпадений: {n} | схожесть: {avg_total:.1f}%",
+                f"природа: {nature} | даты: {', '.join(inf['dates'])}",
+                role="team_b",
+            )
+
+        # ================= РАЗДЕЛ 4 =================
+        add("РАЗДЕЛ 4. Средние показатели за 60 минут", role="section")
+
+        def _avg_stats(match_rows):
+            sog_shares, sogs, hits, blocks, pims, stabs = [], [], [], [], [], []
+            b2b = 0
+            for m in match_rows:
+                sog_shares.append(_safe_float(m.get("ДоляБр %", 0)))
+                sogs.append(_safe_float(m.get("Броски", 0)))
+                hits.append(_safe_float(m.get("Хит", 0)))
+                blocks.append(_safe_float(m.get("Блок", 0)))
+                pims.append(_safe_float(m.get("Штр", 0)))
+                stabs.append(_safe_float(m.get("Стабильность", 0)))
+                if "B2B" in str(m.get("Комментарий", "")).upper():
+                    b2b += 1
+            n = len(match_rows) or 1
+            return {
+                "n": len(match_rows),
+                "sog_share": sum(sog_shares) / n,
+                "sog": sum(sogs) / n,
+                "hits": sum(hits) / n,
+                "blocks": sum(blocks) / n,
+                "pim": sum(pims) / n,
+                "stab": sum(stabs) / n,
+                "b2b": b2b,
+            }
+
+        sa = _avg_stats(match_rows_a)
+        sb = _avg_stats(match_rows_b)
+
+        def _fmt(v, unit):
+            return f"{v:.1f} {unit}".strip()
+
+        add("ДоляБр, %",
+            f"{sa['sog_share']:.1f} %",
+            f"{sb['sog_share']:.1f} %",
+            f"{sa['sog_share'] - sb['sog_share']:+.1f}",
+            role="verdict")
+        add("Броски в створ за 60 мин",
+            _fmt(sa["sog"], "бр."),
+            _fmt(sb["sog"], "бр."),
+            f"{sa['sog'] - sb['sog']:+.1f}",
+            role="verdict")
+        add("Силовые приёмы за 60 мин",
+            _fmt(sa["hits"], "хит."),
+            _fmt(sb["hits"], "хит."),
+            f"{sa['hits'] - sb['hits']:+.1f}",
+            role="verdict")
+        add("Заблокированные броски за 60 мин",
+            _fmt(sa["blocks"], "блок."),
+            _fmt(sb["blocks"], "блок."),
+            f"{sa['blocks'] - sb['blocks']:+.1f}",
+            role="verdict")
+        add("Штрафные минуты за 60 мин",
+            _fmt(sa["pim"], "мин."),
+            _fmt(sb["pim"], "мин."),
+            f"{sa['pim'] - sb['pim']:+.1f}",
+            role="verdict")
+        add("Общая стабильность серии",
+            f"{sa['stab']:.2f}",
+            f"{sb['stab']:.2f}",
+            f"{sa['stab'] - sb['stab']:+.2f}",
+            role="verdict")
+        add("Количество матчей B2B",
+            f"{sa['b2b']} из {sa['n']}",
+            f"{sb['b2b']} из {sb['n']}",
+            f"{sa['b2b'] - sb['b2b']:+d}",
+            role="verdict")
+
+        # ================= РАЗДЕЛ 5 =================
+        add("РАЗДЕЛ 5. Сценарный блок прогнозирования матча", role="section")
+
+        tempo_a = sa["sog"] + sa["blocks"]
+        tempo_b = sb["sog"] + sb["blocks"]
+        add("Ожидаемый темп (броски+блоки за 60 мин)",
+            _fmt(tempo_a, "соб."),
+            _fmt(tempo_b, "соб."),
+            f"{tempo_a - tempo_b:+.1f}",
+            role="verdict")
+
+        total_expected = tempo_a + tempo_b
+        add("Ожидаемый тотал (сумма бросков и блоков)",
+            _fmt(total_expected, "соб."),
+            "",
+            "низкий" if total_expected < 60 else ("высокий" if total_expected > 80 else "средний"),
+            role="verdict")
+
+        fatigue_a = sa["b2b"] / sa["n"] if sa["n"] else 0
+        fatigue_b = sb["b2b"] / sb["n"] if sb["n"] else 0
+        add("Фактор усталости (доля B2B)",
+            f"{fatigue_a * 100:.0f}%",
+            f"{fatigue_b * 100:.0f}%",
+            f"{(fatigue_a - fatigue_b) * 100:+.0f} %",
+            role="verdict")
+
+        common_analogs = sorted(set(agg_a.keys()) & set(agg_b.keys()))
+        add("Общие тактические эталоны",
+            ", ".join(sorted(agg_a.keys())) or "—",
+            ", ".join(sorted(agg_b.keys())) or "—",
+            ", ".join(common_analogs) if common_analogs else "нет общих",
+            role="verdict")
+
+        self.summary_rows = rows
+        self.summary_roles = roles
+        return rows, roles
+
+    # ---------------- Заполнение дерева ----------------
+    def _fill_tree(self):
+        for iid in self.tree.get_children():
+            self.tree.delete(iid)
+        for r in self.summary_rows:
+            self.tree.insert(
+                "", "end",
+                values=(r.get("metric", ""), r.get("a", ""),
+                        r.get("b", ""), r.get("diff", "")),
+            )
+
+    # ---------------- Запуск сравнения и сохранение ----------------
+    def _run_compare(self):
+        pa = self.path_a.get().strip()
+        pb = self.path_b.get().strip()
+        if not pa or not pb:
+            messagebox.showwarning("Внимание",
+                                   "Выберите оба отчёта — для Команды А и Команды Б.")
+            return
+        if not os.path.isfile(pa):
+            messagebox.showerror("Ошибка", f"Файл не найден:\n{pa}")
+            return
+        if not os.path.isfile(pb):
+            messagebox.showerror("Ошибка", f"Файл не найден:\n{pb}")
+            return
+
+        try:
+            df_a = self._load_report(pa)
+            df_b = self._load_report(pb)
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось загрузить отчёт:\n{e}")
+            return
+
+        try:
+            self._build_summary(df_a, df_b)
+            self._fill_tree()
+        except Exception as e:
+            messagebox.showerror("Ошибка",
+                                 f"Не удалось построить сводную таблицу:\n{e}")
+            return
+
+        # Сохранение в Excel
+        out_path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Сохранить сводное сравнение",
+            defaultextension=".xlsx",
+            initialfile="NHL_Сравнение_отчётов.xlsx",
+            filetypes=[("Excel", "*.xlsx")],
+        )
+        if not out_path:
+            return
+
+        try:
+            df_out = pd.DataFrame(self.summary_rows)
+            df_out = df_out.rename(columns={
+                "metric": "Показатель",
+                "a": "Команда А",
+                "b": "Команда Б",
+                "diff": "Разница / Комментарий",
+            })
+            save_styled_nhl_excel(
+                df_out, out_path,
+                sheet_name="Сравнение NHL",
+                row_roles=self.summary_roles,
+            )
+            messagebox.showinfo("Готово", f"Сохранено:\n{out_path}", parent=self)
+        except Exception as e:
+            messagebox.showerror("Ошибка",
+                                 f"Не удалось сохранить Excel:\n{e}", parent=self)
+
+
+# ---------------------------------------------------------------------------
+#                        АЛИАС И ТОЧКА ВХОДА
+# ---------------------------------------------------------------------------
+# Алиас для совместимости с ожидаемым именем класса
+NHLTacticsApp = NHLTacticsAnalyzer
+
+
+if __name__ == "__main__":
+    app = NHLTacticsAnalyzer()
+    app.mainloop()
