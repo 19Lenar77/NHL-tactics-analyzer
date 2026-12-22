@@ -832,7 +832,48 @@ class NHLTacticsAnalyzer(tk.Tk):
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка импорта ZIP:\n{e}")
 
-   
+    @staticmethod
+    def _extract_manifest_map(manifest):
+        """
+        Принимает manifest (словарь с ключом "matches" или список словарей)
+        и возвращает словарь {(slot_id_int, match_idx_int): match_dict}.
+        Поддерживает оба формата slot_id: строковые ("main" -> 0, "cand_1".."cand_5" -> 1..5)
+        и числовые (0..5).
+        """
+        result = {}
+        items = []
+        if isinstance(manifest, dict) and "matches" in manifest:
+            items = manifest["matches"]
+        elif isinstance(manifest, list):
+            items = manifest
+        else:
+            return result
+
+        def _slot_to_int(slot):
+            if isinstance(slot, int):
+                return slot
+            if isinstance(slot, str):
+                s = slot.strip().lower()
+                if s == "main":
+                    return 0
+                if s.startswith("cand_"):
+                    try:
+                        return int(s.split("_")[1])
+                    except (IndexError, ValueError):
+                        return None
+            return None
+
+        for m in items:
+            if not isinstance(m, dict):
+                continue
+            slot_raw = m.get("slot_id")
+            match_idx_raw = m.get("match_idx")
+            slot_id = _slot_to_int(slot_raw)
+            match_idx = _safe_int(match_idx_raw, 0)
+            if slot_id is None or match_idx <= 0:
+                continue
+            result[(slot_id, match_idx)] = m
+        return result
 
     @staticmethod
     def _parse_csv_filename(fname):
@@ -866,10 +907,9 @@ class NHLTacticsAnalyzer(tk.Tk):
     # ---------------- Отчёт: очистка ----------------
     def _clear_report_tree(self):
         for iid in self.report_tree.get_children():
-            self.report_tree.delete(iid)
+            self.tree.delete(iid)
 
     # ---------------- Отчёт: добавление строки ----------------
-        # ---------------- Отчёт: добавление строки ----------------
     def _add_report_row(self, data, role="norm"):
         """Добавить строку в отчёт (внутренний список + дерево)."""
         row = {c: "" for c in REPORT_COLUMNS}
@@ -880,7 +920,6 @@ class NHLTacticsAnalyzer(tk.Tk):
         self.report_tree.insert("", "end", values=values)
         return row
 
-   
     # ---------------- Отчёт: запуск сравнения ----------------
     def _on_run_comparison(self):
         if self.main_block is None:
@@ -1145,8 +1184,7 @@ class NHLTacticsAnalyzer(tk.Tk):
             save_styled_nhl_excel(
                 df, xlsx_path, sheet_name="NHL_Анализ", row_roles=row_roles
             )
-                df.to_csv(csv_path, sep=";", encoding="cp1251", errors="replace", index=False)
-
+            df.to_csv(csv_path, sep=";", encoding="cp1251", errors="replace", index=False)
 
             messagebox.showinfo(
                 "Сохранено",
@@ -1590,11 +1628,21 @@ class CompareReportsDialog(tk.Toplevel):
             return
 
         # Сохранение в Excel
+        name_a = self._detect_team_name(df_a)
+        name_b = self._detect_team_name(df_b)
+
+        def _sanitize(s):
+            return "".join(ch if ch not in '<>:"/\\|?*' else "_" for ch in s).strip()
+
+        safe_a = _sanitize(name_a)
+        safe_b = _sanitize(name_b)
+        default_name = f"NHL_Сравнение_{safe_a}_vs_{safe_b}.xlsx"
+
         out_path = filedialog.asksaveasfilename(
             parent=self,
             title="Сохранить сводное сравнение",
             defaultextension=".xlsx",
-            initialfile="NHL_Сравнение_отчётов.xlsx",
+            initialfile=default_name,
             filetypes=[("Excel", "*.xlsx")],
         )
         if not out_path:
