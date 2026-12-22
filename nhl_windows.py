@@ -184,10 +184,10 @@ class NHLTeamBlockWidget(tk.Frame):
         self.tree = ttk.Treeview(tree_container, columns=cols, show="headings",
                                  height=min(max(self.series_len, 5), 9))
         for c, txt, w, anch in (
-            ("team",     "Команда",            150, "w"),
-            ("opponent", "Соперник",           150, "w"),
-            ("date",     "Дата (двойной клик)", 110, "center"),
-            ("status",   "Статус",              90, "center"),
+            ("team",     "Команда",            115, "w"),
+            ("opponent", "Соперник",           115, "w"),
+            ("date",     "Дата (двойной клик)", 90, "center"),
+            ("status",   "Статус",              80, "center"),
         ):
             self.tree.heading(c, text=txt)
             self.tree.column(c, width=w, anchor=anch)
@@ -458,8 +458,11 @@ class NHLTacticsAnalyzer(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("NHL TACTICS ANALYZER")
-        self.geometry("1440x920")
-        self.minsize(1200, 760)
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        self.geometry(f"{min(1260, int(sw * 0.94))}x{min(800, int(sh * 0.88))}")
+        self.minsize(920, 600)
+
         self.configure(bg=BG_DARK)
 
         self.series_len = tk.IntVar(value=5)
