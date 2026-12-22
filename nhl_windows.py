@@ -1167,7 +1167,8 @@ class NHLTacticsAnalyzer(tk.Tk):
             save_styled_nhl_excel(
                 df, xlsx_path, sheet_name="NHL_Анализ", row_roles=row_roles
             )
-            df.to_csv(csv_path, sep=";", encoding="cp1251", index=False)
+                df.to_csv(csv_path, sep=";", encoding="cp1251", errors="replace", index=False)
+
 
             messagebox.showinfo(
                 "Сохранено",
