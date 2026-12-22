@@ -832,7 +832,7 @@ class NHLTacticsAnalyzer(tk.Tk):
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка импорта ZIP:\n{e}")
 
-     @staticmethod
+    @staticmethod
     def _extract_manifest_map(manifest):
     def _norm_slot(raw_sid):
             s = str(raw_sid).strip().lower()
