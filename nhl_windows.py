@@ -419,9 +419,9 @@ class NHLTeamBlockWidget(tk.Frame):
                 pass
             self._refresh_tree()
 
-        entry.bind("<Return>", commit)
-        entry.bind("<FocusOut>", commit)
-        entry.bind("<Escape>", lambda _e: entry.destroy())
+    entry.bind("<Return>", commit)
+    entry.bind("<FocusOut>", commit)
+    entry.bind("<Escape>", lambda _e: entry.destroy())
 
     def get_matches(self):
         return [self.matches_data[k] for k in sorted(self.matches_data)]
