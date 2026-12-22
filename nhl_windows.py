@@ -832,29 +832,7 @@ class NHLTacticsAnalyzer(tk.Tk):
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка импорта ZIP:\n{e}")
 
-    @staticmethod
-    def _extract_manifest_map(manifest):
-    def _norm_slot(raw_sid):
-            s = str(raw_sid).strip().lower()
-            if s == "main":
-                return 0
-            if s.startswith("cand_"):
-                return _safe_int(s.replace("cand_", ""), -1)
-            return _safe_int(s, -1)
-
-        result = {}
-        items = manifest if isinstance(manifest, list) else (
-            manifest.get("matches", []) if isinstance(manifest, dict) else []
-        )
-        for m in items:
-            if not isinstance(m, dict):
-                continue
-            sid = _norm_slot(m.get("slot_id", -1))
-            mid = _safe_int(m.get("match_idx"), -1)
-            if sid >= 0 and mid > 0:
-                result[(sid, mid)] = m
-        return result
-
+   
 
     @staticmethod
     def _parse_csv_filename(fname):
