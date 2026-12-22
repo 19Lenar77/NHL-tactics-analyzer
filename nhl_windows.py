@@ -28,7 +28,8 @@ from nhl_engine import (
     compute_nhl_similarity,
     parse_flashscore_hockey_url,
 )
-from nhl_excel import save_styled_nhl_excel
+from nhl_excel import save_excel2003_xls, save_styled_nhl_excel
+
 
 
 # ---------------------------------------------------------------------------
@@ -1154,43 +1155,27 @@ class NHLTacticsAnalyzer(tk.Tk):
 
         default_name = f"NHL_{safe_team}_{safe_date}.xlsx"
 
-        path = filedialog.asksaveasfilename(
+               path = filedialog.asksaveasfilename(
             title="Сохранить отчёт NHL",
-            defaultextension=".xlsx",
-            initialfile=default_name,
-            filetypes=[("Excel", "*.xlsx"), ("CSV", "*.csv")],
+            defaultextension=".xls",
+            initialfile=f"NHL_{safe_team}_{safe_date}.xls",
+            filetypes=[("Excel 2003 (*.xls)", "*.xls"), ("Excel (*.xlsx)", "*.xlsx")],
         )
         if not path:
             return
 
         try:
-            df = pd.DataFrame(
-                [{k: r.get(k, "") for k in REPORT_COLUMNS} for r in self.report_rows]
-            )
-            df = df.rename(columns=REPORT_HEADINGS)
-            row_roles = list(self._last_report_roles or
-                             [r.get("_role", "norm") for r in self.report_rows])
+            df = pd.DataFrame([{k: r.get(k, "") for k in REPORT_COLUMNS} for r in self.report_rows]).rename(columns=REPORT_HEADINGS)
+            row_roles = list(self._last_report_roles or [r.get("_role", "norm") for r in self.report_rows])
+            base, _ = os.path.splitext(path)
+            xls_path, xlsx_path, csv_path = base + ".xls", base + ".xlsx", base + ".csv"
 
-            base, ext = os.path.splitext(path)
-            ext = ext.lower()
-
-            if ext == ".csv":
-                csv_path = path
-                xlsx_path = base + ".xlsx"
-            else:
-                xlsx_path = path if ext == ".xlsx" else path + ".xlsx"
-                csv_path = os.path.splitext(xlsx_path)[0] + ".csv"
-
-            save_styled_nhl_excel(
-                df, xlsx_path, sheet_name="NHL_Анализ", row_roles=row_roles
-            )
+            save_excel2003_xls(df, xls_path, sheet_name="NHL_Анализ", row_roles=row_roles)
+            save_styled_nhl_excel(df, xlsx_path, sheet_name="NHL_Анализ", row_roles=row_roles)
             df.to_csv(csv_path, sep=";", encoding="cp1251", errors="replace", index=False)
-
-            messagebox.showinfo(
-                "Сохранено",
-                f"Excel:\n{xlsx_path}\n\nCSV:\n{csv_path}",
-            )
+            messagebox.showinfo("Сохранено", f"Excel 2003:\n{xls_path}\n\nExcel:\n{xlsx_path}\n\nCSV:\n{csv_path}")
         except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось сохранить отчёт:\n{e}")
             messagebox.showerror("Ошибка",
                                  f"Не удалось сохранить отчёт:\n{e}")
 
@@ -1204,7 +1189,6 @@ class NHLTacticsAnalyzer(tk.Tk):
 # ---------------------------------------------------------------------------
 class CompareReportsDialog(tk.Toplevel):
     """Окно сравнения двух отчётов NHL (Команда А vs Команда Б)."""
-
     def __init__(self, parent):
         super().__init__(parent)
         self.title("⚖ Сравнить 2 отчёта NHL (Команда А vs Команда Б)")
