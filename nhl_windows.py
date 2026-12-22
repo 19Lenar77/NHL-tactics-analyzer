@@ -900,7 +900,7 @@ class NHLTacticsAnalyzer(tk.Tk):
 
     # ---------------- Отчёт: добавление строки ----------------
         # ---------------- Отчёт: добавление строки ----------------
-       def _add_report_row(self, data, role="norm"):
+    def _add_report_row(self, data, role="norm"):
         """Добавить строку в отчёт (внутренний список + дерево)."""
         row = {c: "" for c in REPORT_COLUMNS}
         row.update(data or {})
