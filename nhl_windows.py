@@ -365,7 +365,7 @@ class NHLTeamBlockWidget(tk.Frame):
         self.matches_data = {}
         self._refresh_tree()
 
-        def _refresh_tree(self):
+    def _refresh_tree(self):
         for iid in self.tree.get_children():
             self.tree.delete(iid)
         for idx in sorted(self.matches_data):
