@@ -1,4 +1,4 @@
-# @title Безлимитный сбор матчей NHL (официальный API НХЛ, 0 лимитов)
+# @title Безлимитный сбор матчей NHL (строго 60 мин. основного времени, без ОТ и буллитов)
 from datetime import datetime, timedelta
 import json
 import os
@@ -10,7 +10,7 @@ import pandas as pd
 import requests
 
 drive.mount("/content/drive")
-CACHE_DIR = "/content/drive/MyDrive/nhl_match_cache"
+CACHE_DIR = "/content/drive/MyDrive/nhl_match_cache_reg60"
 os.makedirs(CACHE_DIR, exist_ok=True)
 
 NHL_MAP = {
@@ -73,27 +73,33 @@ def fetch_nhl_game_by_date(team_name, opp_name, exact_date_str):
     except Exception as e:
         return None, f"Ошибка JSON протокола game_id={game_id}: {e}"
 
-
-    r_pbp = requests.get(f"{nhl_api}/gamecenter/{game_id}/play-by-play", timeout=15)
-    if r_pbp.status_code != 200:
-        return None, f"Ошибка загрузки протокола game_id={game_id}"
-
-    pbp = r_pbp.json()
     team_id = pbp.get("homeTeam", {}).get("id") if is_home else pbp.get("awayTeam", {}).get("id")
-    sog_for = pbp.get("homeTeam", {}).get("sog", 30) if is_home else pbp.get("awayTeam", {}).get("sog", 30)
-    sog_against = pbp.get("awayTeam", {}).get("sog", 30) if is_home else pbp.get("homeTeam", {}).get("sog", 30)
+    venue = "Дома" if is_home else "В гостях"
 
+    sog_for, sog_against = 0, 0
     hits, blocks, pim, pp_goals, pp_opps = 0, 0, 0, 0, 0
     shot_coords = []
 
     for play in pbp.get("plays", []):
+        # Строго основное время: периоды 1, 2, 3 (исключаем овертайм >=4 и буллиты)
+        per_num = int(play.get("periodDescriptor", {}).get("number", 1))
+        if per_num > 3:
+            continue
+
         ev_type = play.get("typeDescKey", "")
         det = play.get("details", {})
         owner_id = det.get("eventOwnerTeamId")
         sit = str(play.get("situationCode", "1551"))
 
+        # Исключаем пустые ворота
         if sit.startswith("0") or sit.endswith("0"):
             continue
+
+        if ev_type in ("shot-on-goal", "goal"):
+            if owner_id == team_id:
+                sog_for += 1
+            elif owner_id is not None:
+                sog_against += 1
 
         if ev_type in ("shot-on-goal", "goal", "missed-shot") and owner_id == team_id:
             raw_x = float(det.get("xCoord", 50.0))
@@ -119,10 +125,18 @@ def fetch_nhl_game_by_date(team_name, opp_name, exact_date_str):
 
     rows = []
     for sx, sy in shot_coords:
-        rows.append([team_name, exact_date_str, game_id, "shot", sx, sy, sog_for, sog_against, hits, blocks, pim, pp_goals, max(pp_opps, 1)])
+        rows.append([
+            team_name, exact_date_str, game_id, "shot", sx, sy,
+            max(sog_for, 1), max(sog_against, 1), hits, blocks, pim,
+            pp_goals, max(pp_opps, 1), venue
+        ])
 
-    cols = ["team", "date", "game_id", "event", "field_x", "field_y", "sog_for", "sog_against", "hits", "blocks", "pim", "pp_goals", "pp_opps"]
-    return pd.DataFrame(rows, columns=cols), f"NHL API (game_id={game_id})"
+    cols = [
+        "team", "date", "game_id", "event", "field_x", "field_y",
+        "sog_for", "sog_against", "hits", "blocks", "pim",
+        "pp_goals", "pp_opps", "venue"
+    ]
+    return pd.DataFrame(rows, columns=cols), f"NHL API 60мин ({venue}, game_id={game_id})"
 
 with open("/content/nhl_task.json", "r", encoding="utf-8") as f:
     task = json.load(f)
@@ -137,7 +151,7 @@ with zipfile.ZipFile("/content/nhl_results.zip", "w") as zf:
 
         if os.path.exists(c_file):
             df_m = pd.read_csv(c_file, sep=";")
-            msg = "КЭШ (0 запросов)"
+            msg = "КЭШ 60мин (0 запросов)"
         else:
             df_m, msg = fetch_nhl_game_by_date(m["team"], m["opponent"], f_date)
             if df_m is not None:
