@@ -899,16 +899,17 @@ class NHLTacticsAnalyzer(tk.Tk):
             self.report_tree.delete(iid)
 
     # ---------------- Отчёт: добавление строки ----------------
-        def _add_report_row(self, data, role="norm"):
-            """Добавить строку в отчёт (внутренний список + дерево)."""
+        # ---------------- Отчёт: добавление строки ----------------
+    def _add_report_row(self, data, role="norm"):
+        """Добавить строку в отчёт (внутренний список + дерево)."""
             row = {c: "" for c in REPORT_COLUMNS}
             row.update(data or {})
             row["_role"] = role
             self.report_rows.append(row)
             values = [row.get(c, "") for c in REPORT_COLUMNS]
             self.report_tree.insert("", "end", values=values)
-            return row
-
+        return row
+   
     # ---------------- Отчёт: запуск сравнения ----------------
     def _on_run_comparison(self):
         if self.main_block is None:
