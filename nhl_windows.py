@@ -468,7 +468,7 @@ class NHLTacticsApp:
         return f"Совпадения {an['count_str']} ({an['hits_str']}) | Карта {an['hm_pct']:.1f}%, Темп {an['stat_pct']:.1f}% — {nature}"
     def compare_two_reports(self):
         try:
-            from nhl_excel_2003 import open_nhl_compare_dialog
+            from nhl_excel import open_nhl_compare_dialog
             return open_nhl_compare_dialog(self)
         except Exception:
             import traceback
