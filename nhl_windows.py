@@ -391,9 +391,13 @@ class NHLTeamBlockWidget(tk.Frame):
         current = values[2] if len(values) > 2 else ""
 
         entry = tk.Entry(
-            self.tree, bg=BG_INPUT, fg=FG_TEXT,
-            insertbackground=FG_TEXT, relief="flat",
-            font=("Calibri", 10), justify="center",
+            self.tree,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Calibri", 10),
+            justify="center",
         )
         entry.place(x=x, y=y, width=w, height=h)
         entry.insert(0, current)
@@ -402,7 +406,7 @@ class NHLTeamBlockWidget(tk.Frame):
 
         committed = {"done": False}
 
-    def commit(_event=None):
+        def commit(_event=None):
             if committed["done"]:
                 return
             committed["done"] = True
@@ -418,15 +422,8 @@ class NHLTeamBlockWidget(tk.Frame):
             except Exception:
                 pass
             self._refresh_tree()
-            entry.bind("<Return>", commit)
-            entry.bind("<FocusOut>", commit)
-            entry.bind("<Escape>", lambda _e: entry.destroy())
 
-
-    def get_matches(self):
-        return [self.matches_data[k] for k in sorted(self.matches_data)]
-
-    def set_series_len(self, n):
-        self.series_len = int(n)
-        self.tree.configure(height=min(max(self.series_len, 5), 9))
-
+        entry.bind("<Return>", commit)
+        entry.bind("<FocusOut>", commit)
+        entry.bind("<Escape>", lambda _e: entry.destroy())
+  
