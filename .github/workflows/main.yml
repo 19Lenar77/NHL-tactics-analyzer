@@ -23,6 +23,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyinstaller pandas numpy openpyxl requests
 
+
       - name: Check syntax
         run: |
           python -m py_compile nhl_engine.py nhl_excel_2003.py nhl_windows.py
@@ -30,7 +31,7 @@ jobs:
       - name: Build EXE
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed --paths=. --hidden-import=nhl_excel_2003 --hidden-import=nhl_engine --add-data "nhl_excel_2003.py;." --name NHL_Analyzer nhl_windows.py
-     
+
       - name: Upload NHL_Analyzer.exe
         uses: actions/upload-artifact@v4
         with:
