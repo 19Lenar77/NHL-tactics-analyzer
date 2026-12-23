@@ -466,14 +466,15 @@ class NHLTacticsApp:
         else:
             nature = "равное совпадение и по картам бросков, и по темпу"
         return f"Совпадения {an['count_str']} ({an['hits_str']}) | Карта {an['hm_pct']:.1f}%, Темп {an['stat_pct']:.1f}% — {nature}"
-
     def compare_two_reports(self):
-        pa = filedialog.askopenfilename(title="Выберите CSV-отчёт NHL Команды А", filetypes=[("CSV files", "*.csv")])
-        if not pa:
+        try:
+            from nhl_excel_2003 import open_nhl_compare_dialog
+            return open_nhl_compare_dialog(self)
+        except Exception:
+            import traceback
+            messagebox.showerror("Ошибка сравнения NHL", traceback.format_exc())
             return
-        pb = filedialog.askopenfilename(title="Выберите CSV-отчёт NHL Команды Б", filetypes=[("CSV files", "*.csv")])
-        if not pb:
-            return
+
         try:
             ra, rb = self._parse_nhl_csv(pa), self._parse_nhl_csv(pb)
         except Exception as err:
