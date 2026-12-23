@@ -1,3 +1,4 @@
+import html
 import math
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -67,10 +68,8 @@ def save_styled_nhl_excel(df, xlsx_path, sheet_name="NHL_Анализ", row_role
                 val = str(ws.cell(row=r, column=c).value or "")
                 lines = max(lines, sum(max(1, math.ceil(len(p) / w)) for p in val.split("\n")))
             ws.row_dimensions[r].height = max(22, lines * 15 + 6)
-import html
 
 def save_excel2003_xls(df, xls_path, sheet_name="NHL_Анализ", row_roles=None):
-    """Сохраняет таблицу в формат .xls (HTML/XML для Excel 2003) с сохранением цветов и переноса текста."""
     bg_map = {
         "section": "#334155",
         "team_a": "#FFF9DB",
@@ -106,4 +105,3 @@ def save_excel2003_xls(df, xls_path, sheet_name="NHL_Анализ", row_roles=No
     out.append("</table></body></html>")
     with open(xls_path, "w", encoding="utf-8-sig") as f:
         f.write("".join(out))
-
